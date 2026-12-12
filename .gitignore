@@ -1,0 +1,42 @@
+# Python environments and build outputs
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+build/
+dist/
+
+# Workstation settings and credentials
+.DS_Store
+.idea/
+.vscode/
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.local.*
+/configs/local/
+
+# Large model downloads and machine-specific run data
+/models/
+*.gguf
+*.safetensors
+/runs/
+/reports/
+/traces/
+*.log
+
+# Private notes and documents
+/learning/
+/plan.md
+*.docx
+*.pages
+*Resume*.pdf
+*resume*.pdf
