@@ -38,6 +38,17 @@ python -m bench smoke
 - Each command writes a local `runs/<run-id>/manifest.json` with environment details. Keep these records private until reviewed. A new check hashes the weights again, which can take several seconds.
 - If loading fails, inspect the estimate, compare the path and quantization in `lms ls --json` with the pinned file, then check `lms ps --json`. A missing worker or ambiguous process match fails the test to avoid recording unrelated memory.
 
+### Read the smoke summary
+
+Each smoke run prints results as models finish, then shows a comparison table and writes `summary.csv` next to `manifest.json`. Both displays and the CSV use the measured request only.
+
+| CLI column | CSV field | Meaning |
+| --- | --- | --- |
+| TPS | `tokens_per_second` | LM Studio's reported generation rate in tokens per second |
+| E2E TPS | `end_to_end_tokens_per_second` | Output tokens divided by client elapsed seconds, including the wait for first text |
+
+The summary rounds rates to two decimals. Missing rates and unsuccessful measurements show `N/A`. Use the manifest for full precision. The short `OK` reply checks instrumentation and can produce noisy rates.
+
 ### Read a smoke record
 
 The runner loads one model at a time with a 4,096-token context, one prediction slot, and speculative decoding disabled. It sends independent text prompts with reasoning off, temperature 0, repeat penalty 1.0 and a 128-token output limit. Each measured reply must be `OK`. The runner unloads only the instance it created.

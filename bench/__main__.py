@@ -12,6 +12,7 @@ import httpx
 from .catalog import catalog
 from .checks import CHECK_ERRORS, preflight, smoke_one
 from .studio import Studio
+from .summary import print_result, smoke_summary
 
 
 def save(report, path):
@@ -47,10 +48,7 @@ def execute(studio, args, path):
         if args.command == "smoke" and not report["errors"]:
             try:
                 smoke_one(studio, model, root, row)
-                result = row["measurement"]
-                print(f"  {result['text'].strip()} | first text {result['first_text_ms']:.1f} ms"
-                      f" | total {result['elapsed_ms']:.1f} ms"
-                      f" | peak RSS {row['memory']['peak_rss_bytes'] / 2**30:.2f} GiB")
+                print_result(row)
             except CHECK_ERRORS as error:
                 row.update(status="failed", error=str(error))
                 print(f"  Failed: {error}", file=sys.stderr)
@@ -59,6 +57,8 @@ def execute(studio, args, path):
                 save(report, path)
     report["success"] = ok
     save(report, path)
+    if args.command == "smoke":
+        smoke_summary(selected, report, path.with_name("summary.csv"))
     print(f"Record: {path}")
     return 0 if ok else 1
 
