@@ -6,6 +6,8 @@ Benchmark four pinned Gemma 4 configurations on LM Studio, evaluate a bounded Py
 and resume a LangGraph workflow across process restarts. The offline example reproduces a
 measured report from 12 reviewed responses.
 
+[v0.2.0 release notes](docs/v0.2.0.md) · [MIT License](LICENSE)
+
 ## Quick start without models
 
 Use Python 3.11 or later from the source directory.
@@ -214,8 +216,6 @@ The optional saved run shows how the other quantizations answered the same promp
 | Empty or unavailable RSS | Check `lsof` and process access. Ambiguous or missing samples appear as N/A. |
 | Offline CSV differs | Confirm the source archive, dataset hash, Python environment, and locked dependencies. |
 
-See the [v0.1.0 release notes](docs/v0.1.0.md) for the local inference release.
-
 ## Multi-step Agent
 
 The plain Python agent evaluates fictional job comparisons through an explicit loop. Each
@@ -236,8 +236,6 @@ Each task starts with a fresh state and allows up to six decisions. Simulated us
 is part of the trace. On interruption, resume skips complete tasks and restarts the current
 one while retaining its earlier trace. Single-turn summaries and agent reports use separate
 run prefixes and record types.
-
-See the [v0.2.0 release notes](docs/v0.2.0.md) for the agent evaluation release.
 
 ## LangGraph checkpoints and comparison
 
@@ -275,3 +273,9 @@ python -m bench agent compare --python-run "$PYTHON_RUN" --graph-run "$GRAPH_RUN
 Set `PYTHON_RUN` and `GRAPH_RUN` to the directories printed by the two evaluation commands. The comparison requires
 matched model pins, scenarios and scoring. The optional timing run replays recorded decisions
 locally without an API. See the [engine comparison](docs/engine-comparison.md).
+
+## License
+
+Local LLM Bench is distributed under the [MIT License](LICENSE). Model weights are
+downloaded separately and remain subject to their own terms. See [weight provenance](docs/methodology.md#weight-provenance)
+for the sources and pinned revisions.

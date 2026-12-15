@@ -1,12 +1,14 @@
 [build-system]
-requires = ["setuptools>=68", "wheel"]
+requires = ["setuptools>=77.0.3", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "local-llm-bench"
 version = "0.2.0"
-description = "Reproducible local LLM benchmarking and offline analysis for LM Studio"
+description = "Local LLM benchmarks, agent evaluation and offline reports for LM Studio"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = ["httpx>=0.28,<0.29", "psutil>=6,<8", "PyYAML>=6,<7", "matplotlib>=3.9,<4", "jsonschema>=4.23,<5"]
 
