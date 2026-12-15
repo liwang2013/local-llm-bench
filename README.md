@@ -2,7 +2,7 @@
 
 How much memory and response time can a local assistant save by moving from Q8_0 to Q4_K_M? Can it still recover when a tool fails or a user supplies the wrong job ID?
 
-**Phase 2 is available.** Validate a JSONL question set offline, preview its request count, and run a scored Quick benchmark across four Gemma 4 configurations. The smoke test remains available for checking the local inference setup.
+Run a scored single-turn benchmark across four pinned Gemma 4 configurations. Validate your own JSONL dataset, preview the workload, or rebuild a completed report from its saved records without a model server.
 
 ## Install
 
@@ -51,13 +51,16 @@ python -m bench smoke
 - Each command writes a local `runs/<run-id>/manifest.json` with environment details. Keep these records private until reviewed. A new check hashes the weights again, which can take several seconds.
 - If loading fails, inspect the estimate, compare the path and quantization in `lms ls --json` with the pinned file, then check `lms ps --json`. A missing worker or ambiguous process match fails the test to avoid recording unrelated memory.
 
-## Run Quick
+## Run an inference benchmark
 
 ```sh
 python -m bench run --preset quick
+python -m bench run                          # Independent Standard run
+python -m bench run --preset full --dry-run
+python -m bench run --preset full
 ```
 
-Quick runs E1 (extraction), R1 (compensation arithmetic) and T2 (tool selection) once on each model. The CLI shuffles the selected IDs once per round and shares that order across configurations. Each model receives a separate warm-up. Quick has only one response per case and configuration, so it does not estimate repeatability or P95 latency.
+Quick runs E1 (extraction), R1 (compensation arithmetic) and T2 (tool selection) once on each model. The CLI shuffles the selected IDs once per round, shares that order across configurations, and rotates their order between rounds. Each model load receives a separate warm-up. During a live run the status line shows elapsed time, completed requests and an ETA once every remaining configuration has sufficient timing data. Quick has only one response per case and configuration, so it does not estimate repeatability or P95 latency.
 
 If you interrupt the run with Ctrl+C, resume with the same arguments and output directory.
 
@@ -65,7 +68,7 @@ If you interrupt the run with Ctrl+C, resume with the same arguments and output 
 python -m bench run --preset quick --resume
 ```
 
-The latest matching plan is selected by dataset hash, case order, model pins, grading version and inference settings. A changed plan starts a new run. Resuming a complete run rebuilds its summary without sending requests. Keep one active process per run. A request interrupted before it was saved may be sent again.
+The latest matching plan is selected by dataset hash, case order, model pins, grading version and inference settings. A changed plan starts a new run. Resuming a complete run rebuilds its summary without sending requests. A run lock admits a single journal writer. A request interrupted before it was saved may be sent again.
 
 Each run has a private directory under `runs/` by default.
 
@@ -73,9 +76,30 @@ Each run has a private directory under `runs/` by default.
 | --- | --- |
 | `manifest.json` | Frozen schedule, environment checks, model loads, warm-ups and completion counts |
 | `requests.jsonl` | One record per attempt, including output text, grade, streaming statistics and RSS samples for completed responses |
-| `summary.csv` | One row per model with counts, accuracy and medians of first visible text latency, total latency, TPS, end-to-end TPS and per-request peak RSS |
+| `summary.csv` | One row per model with correctness, retries, timing, throughput, RSS and repeatability statistics |
 
 A timeout or interrupted stream gets at most one retry. Only the terminal outcome counts. Incorrect answers remain in timing samples. Accuracy uses planned requests as the denominator. A nonzero exit code indicates an execution or validation failure. A valid run can score below 100%.
+
+### Rebuild reports offline
+
+```sh
+python -m bench report --latest
+python -m bench report --run-dir "$FULL_RUN" --out reports/full
+```
+
+Set `FULL_RUN` to the directory printed by the Full run. The report reads the frozen schedule and unique terminal outcomes. `--latest` selects the newest completed regular run. `--run-dir` also accepts a partial run and shows how many planned requests are still unfinished.
+
+The report includes median and linearly interpolated P95 timing, generation and end-to-end TPS, sample coverage and peak worker RSS. It also includes category-level accuracy, equal-weight per-question agreement, overall and per-round matched comparisons, and case-level answer changes. Comparisons match on case ID and round within one run. A−C and B−C isolate quantization for the pinned 12B weights. A−D changes both model and quantization.
+
+### Run the separate temperature experiment
+
+```sh
+python -m bench run --config configs/sampling.yaml --dry-run
+python -m bench run --config configs/sampling.yaml
+python -m bench report --run-dir "$SAMPLING_RUN" --compare-full "$FULL_RUN"
+```
+
+The sampling run issues 80 requests at temperature 0.7. The comparison restricts the zero-temperature Full run to the same four questions and five rounds. The manifest records RNG seed 42 for the schedule. The native chat endpoint does not expose an inference seed in this protocol.
 
 ### Read the smoke summary
 
@@ -100,6 +124,23 @@ The four smoke checks passed on an Apple M5 with 24 GB of unified memory, LM Stu
 
 The first built-in Quick run completed all 12 unique requests after an intentional interruption at 2/12 and a resume. All four configurations passed E1 and R1. For T2, the three 12B variants proposed the right tool and job IDs but added an undeclared `comparison_criterion` argument. E4B Q6 passed the strict argument check. This is one tool prompt per configuration. The result cannot establish a model ranking or a quantization effect.
 
+The measured Standard run completed 96 requests, with 18/24 correct for each configuration.
+The Full run completed 240 requests with no transport failures. It used the same M5, 24 GiB
+machine and llama.cpp/Metal runtime.
+
+| Configuration | Full correct | Median TTFT | Median generation TPS | Median request peak RSS |
+| --- | ---: | ---: | ---: | ---: |
+| A · 12B Q4_K_M | 45/60 | 451 ms | 15.31 | 8.32 GiB |
+| B · 12B Q6_K | 45/60 | 498 ms | 11.76 | 10.76 GiB |
+| C · 12B Q8_0 | 45/60 | 529 ms | 9.19 | 13.19 GiB |
+| D · E4B Q6_K | 50/60 | 137 ms | 27.17 | 6.96 GiB |
+
+Across 60 matched Full requests per comparison, A and B saved 4.97 and 2.48 GiB of
+median paired peak RSS versus C. The three 12B configurations gave identical normalized
+answers on this workload. D answered one more distinct tool-selection question correctly
+and consistently used a different invalid format for another tool-selection question.
+Its comparison with A includes changes in both model and quantization.
+
 ## Benchmark design
 
 The study will use LM Studio with the llama.cpp engine on one machine. Three [Gemma 4 12B IT](https://huggingface.co/unsloth/gemma-4-12b-it-GGUF/tree/main) files (Q4_K_M, Q6_K, Q8_0) will isolate the effect of quantization. A fourth configuration, [Gemma 4 E4B IT](https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF/tree/main) Q6_K, will test a different question. At roughly 7 GB per file, how does E4B Q6 compare with 12B Q4 in memory use, responsiveness, and accuracy?
@@ -110,9 +151,9 @@ The study will use LM Studio with the llama.cpp engine on one machine. Three [Ge
 | Standard (default) | 8 | 3 | 96 |
 | Full | 12 | 5 | 240 |
 
-Omitting `--preset` selects Standard. Use `--dry-run` to check the workload before running it. Quick is the live acceptance target for Phase 2. Extended reporting for repeated measurements is planned for Phase 3. Five identical wrong answers would score 100% agreement and 0% accuracy.
+Omitting `--preset` selects Standard. Use `--dry-run` to check the workload before running it. Five identical wrong answers score 100% agreement and 0% accuracy.
 
-The optional sampling comparison (80 requests at temperature 0.7) and multi-step evaluation (48 tasks) will run separately.
+The optional sampling comparison and multi-step evaluation have separate entry points, schedules and metrics.
 
 ## Question format
 

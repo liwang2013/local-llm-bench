@@ -15,6 +15,7 @@ from bench.dataset import Case, load_dataset
 from bench.journal import Journal
 from bench.plan import SYSTEM_PROMPT, build_plan
 from bench.runner import benchmark, run_case
+from bench.stream import OPTIONS
 from tests.test_stream import START, DELTA, END, wire
 
 
@@ -52,7 +53,24 @@ class RunTests(unittest.TestCase):
         self.assertEqual(result["measurement"]["text"], "OK")
         self.assertEqual(len(self.journal.results), 1)
         self.assertEqual(self.journal.attempts, 2)
+        retry = self.journal.history[0]
+        self.assertEqual(retry["partial_measurement"]["text"], "OK")
+        self.assertIn("memory", retry)
+        self.assertIsNone(retry["partial_measurement"]["ended_ns"])
         self.assertEqual(requests[0], requests[1])
+
+    def test_sampling_temperature_reaches_native_chat(self):
+        def respond(request):
+            payload = json.loads(request.content)
+            self.assertEqual(payload["temperature"], 0.7)
+            self.assertEqual(payload["reasoning"], "off")
+            self.assertEqual(payload["max_output_tokens"], 128)
+            return httpx.Response(200, text=wire(START, DELTA, END))
+
+        with httpx.Client(base_url="http://localhost", transport=httpx.MockTransport(respond)) as client:
+            run_case(client, "demo", self.worker, self.case, ("A", "x", 1), self.journal,
+                     SYSTEM_PROMPT, {**OPTIONS, "temperature": 0.7})
+        self.assertEqual(self.journal.attempts, 1)
 
     def test_no_retry_for_bad_model_json(self):
         self.case = Case("x", "test", "Reply in JSON", "json", {"ok": True})

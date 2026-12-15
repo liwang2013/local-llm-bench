@@ -29,15 +29,16 @@ def grade(case: Case, text: str) -> tuple[bool, str]:
     return (True, "Correct") if correct else (False, "Answer mismatch")
 
 
+def response_key(text: str) -> tuple[str, str]:
+    try:
+        return "json", canonical(parse_json(text))
+    except (ValueError, RecursionError):
+        return "raw", text
+
+
 def agreement(texts: list[str]) -> float | None:
     """Return the fraction of equal unordered pairs, independent of correctness."""
     if len(texts) < 2:
         return None
-    counts = Counter()
-    for text in texts:
-        try:
-            key = ("json", canonical(parse_json(text)))
-        except (ValueError, RecursionError):
-            key = ("raw", text)
-        counts[key] += 1
+    counts = Counter(map(response_key, texts))
     return sum(n * (n - 1) for n in counts.values()) / (len(texts) * (len(texts) - 1))

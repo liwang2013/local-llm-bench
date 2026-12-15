@@ -1,0 +1,4 @@
+experiment: sampling
+preset: full
+case_ids: [T1, T2, H1, H2]
+temperature: 0.7

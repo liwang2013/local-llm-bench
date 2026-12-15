@@ -45,34 +45,39 @@ def read_stream(lines, instance, started_ns, clock=perf_counter_ns):
     trace = []
     first_ns = end_ns = result = None
     started = False
-    for event in events(lines):
-        now = clock()
-        kind = event["type"]
-        if end_ns is not None:
-            raise ValueError("Unexpected event after chat.end")
-        if kind == "error":
-            raise ValueError(f"Server stream error: {event.get('error')}")
-        if kind == "chat.start":
-            if started or event.get("model_instance_id") != instance:
-                raise ValueError("Duplicate chat.start or wrong instance")
-            started = True
-        elif not started:
-            raise ValueError("Missing chat.start")
-        if kind == "reasoning.delta" and event.get("content", "").strip():
-            raise ValueError("Unexpected reasoning with thinking disabled")
-        if kind == "message.delta":
-            content = event.get("content")
-            if not isinstance(content, str):
-                raise ValueError("Invalid message delta")
-            if first_ns is None and content.strip():
-                first_ns = now
-            pieces.append(content)
-        elif kind == "chat.end":
-            end_ns = now
-            result = event.get("result")
-        trace.append({"event": kind, "offset_ms": (now - started_ns) / 1e6})
-    if end_ns is None:
-        raise IncompleteStream("Stream closed before chat.end")
+    try:
+        for event in events(lines):
+            now = clock()
+            kind = event["type"]
+            if end_ns is not None:
+                raise ValueError("Unexpected event after chat.end")
+            if kind == "error":
+                raise ValueError(f"Server stream error: {event.get('error')}")
+            if kind == "chat.start":
+                if started or event.get("model_instance_id") != instance:
+                    raise ValueError("Duplicate chat.start or wrong instance")
+                started = True
+            elif not started:
+                raise ValueError("Missing chat.start")
+            if kind == "reasoning.delta" and event.get("content", "").strip():
+                raise ValueError("Unexpected reasoning with thinking disabled")
+            if kind == "message.delta":
+                content = event.get("content")
+                if not isinstance(content, str):
+                    raise ValueError("Invalid message delta")
+                if first_ns is None and content.strip():
+                    first_ns = now
+                pieces.append(content)
+            elif kind == "chat.end":
+                end_ns = now
+                result = event.get("result")
+            trace.append({"event": kind, "offset_ms": (now - started_ns) / 1e6})
+        if end_ns is None:
+            raise IncompleteStream("Stream closed before chat.end")
+    except (ValueError, httpx.TransportError) as error:
+        error.partial = {"text": "".join(pieces), "started_ns": started_ns,
+                         "first_text_ns": first_ns, "ended_ns": end_ns, "events": trace}
+        raise
     if not isinstance(result, dict) or result.get("model_instance_id") != instance:
         raise ValueError("Incomplete stream or wrong final instance")
     if first_ns is None:
@@ -88,6 +93,9 @@ def read_stream(lines, instance, started_ns, clock=perf_counter_ns):
     tokens = stats.get("total_output_tokens")
     return {
         "instance": instance,
+        "started_ns": started_ns,
+        "first_text_ns": first_ns,
+        "ended_ns": end_ns,
         "text": text,
         "first_text_ms": (first_ns - started_ns) / 1e6,
         "elapsed_ms": duration * 1000,
@@ -98,8 +106,8 @@ def read_stream(lines, instance, started_ns, clock=perf_counter_ns):
     }
 
 
-def chat(client: httpx.Client, instance: str, prompt: str, *, system_prompt=None) -> dict:
-    payload = {"model": instance, "input": prompt, **OPTIONS}
+def chat(client: httpx.Client, instance: str, prompt: str, *, system_prompt=None, options=None) -> dict:
+    payload = {"model": instance, "input": prompt, **(OPTIONS if options is None else options)}
     if system_prompt is not None:
         payload["system_prompt"] = system_prompt
     start = perf_counter_ns()

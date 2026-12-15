@@ -12,7 +12,7 @@ from .catalog import catalog
 from .checks import CHECK_ERRORS, preflight, smoke_one
 from .dataset import load_dataset
 from .journal import save
-from .plan import PRESETS, build_plan, preview
+from .plan import PRESETS, build_plan, preview, sampling_config
 from .runner import benchmark
 from .studio import Studio
 from .summary import print_result, smoke_summary
@@ -76,11 +76,27 @@ def main():
     run = commands.add_parser("run", parents=[local], help="Run or preview a benchmark")
     for cmd in (validate, run):
         cmd.add_argument("--dataset", type=Path, help="Use every case in a custom JSONL file")
-    run.add_argument("--preset", choices=PRESETS, default="standard")
+    run.add_argument("--preset", choices=PRESETS)
+    run.add_argument("--config", type=Path, help="Run the independent sampling experiment")
+    report = commands.add_parser("report", help="Rebuild a report offline")
+    source = report.add_mutually_exclusive_group(required=True)
+    source.add_argument("--latest", action="store_true")
+    source.add_argument("--run-dir", type=Path)
+    report.add_argument("--runs-root", type=Path, default=Path("runs"))
+    report.add_argument("--out", type=Path)
+    report.add_argument("--compare-full", type=Path, help="Matched Full baseline for a sampling report")
     mode = run.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", help="Preview without loading models")
     mode.add_argument("--resume", action="store_true", help="Resume the latest matching plan")
     args = parser.parse_args()
+
+    if args.command == "report":
+        from .report import reconstruct
+        try:
+            reconstruct(args.run_dir, args.runs_root, args.out, args.compare_full)
+        except (OSError, ValueError, KeyError) as error:
+            parser.error(str(error))
+        return 0
 
     if args.command in ("run", "validate"):
         try:
@@ -91,7 +107,14 @@ def main():
             print(f"Valid: {len(dataset.cases)} cases | SHA-256: {dataset.sha256}")
             return 0
         models = catalog()
-        plan = build_plan(dataset, args.preset, models)
+        try:
+            if args.config and (args.preset or args.dataset):
+                parser.error("--config cannot be combined with --preset or --dataset")
+            config = sampling_config(args.config) if args.config else None
+            plan = build_plan(dataset, config["preset"] if config else args.preset or "standard",
+                              models, config)
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
         preview(plan)
         if args.dry_run:
             return 0

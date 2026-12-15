@@ -38,13 +38,14 @@ def probe():
 
 
 class MemorySampler:
-    def __init__(self, worker, interval=0.1):
+    def __init__(self, worker, interval=0.1, *, strict=True):
         self.worker = worker
         self.interval = interval
         self.samples = []
         self.done = Event()
         self.thread = Thread(target=self._poll, daemon=True)
         self.error = None
+        self.strict = strict
 
     def _sample(self):
         if not self.worker.is_running():
@@ -61,17 +62,27 @@ class MemorySampler:
                 return
 
     def __enter__(self):
-        self._sample()
-        self.thread.start()
+        try:
+            self._sample()
+        except (RuntimeError, psutil.Error) as error:
+            self.error = error
+            if self.strict:
+                raise
+        else:
+            self.thread.start()
         return self
 
     def __exit__(self, exc_type, exc, traceback):
         self.done.set()
-        self.thread.join()
-        if exc_type is None:
-            if self.error:
-                raise self.error
-            self._sample()
+        if self.thread.ident is not None:
+            self.thread.join()
+        if self.error is None:
+            try:
+                self._sample()
+            except (RuntimeError, psutil.Error) as error:
+                self.error = error
+        if self.strict and self.error and exc_type is None:
+            raise self.error
 
     def summary(self):
         return {

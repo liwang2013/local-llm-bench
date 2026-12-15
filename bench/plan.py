@@ -2,6 +2,10 @@
 
 import random
 from dataclasses import asdict
+from hashlib import sha256
+from pathlib import Path
+
+import yaml
 
 from .dataset import Dataset
 from .grading import GRADER_VERSION
@@ -19,9 +23,26 @@ PRESETS = {
 }
 
 
-def build_plan(dataset: Dataset, preset: str, models: dict) -> dict:
+SAMPLING = {
+    "experiment": "sampling",
+    "preset": "full",
+    "case_ids": ["T1", "T2", "H1", "H2"],
+    "temperature": 0.7,
+}
+
+
+def sampling_config(path: Path) -> dict:
+    config = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if config != SAMPLING:
+        raise ValueError("Expected the documented sampling experiment configuration")
+    return config
+
+
+def build_plan(dataset: Dataset, preset: str, models: dict, config=None) -> dict:
     repeats, subset = PRESETS[preset]
     ids = list(dataset.cases) if not dataset.builtin or subset is None else list(subset)
+    if config:
+        ids = config["case_ids"]
     if missing := set(ids) - dataset.cases.keys():
         raise ValueError(f"Missing built-in cases: {sorted(missing)}")
     labels = list(models)
@@ -38,7 +59,15 @@ def build_plan(dataset: Dataset, preset: str, models: dict) -> dict:
         "dataset": {"name": dataset.name, "sha256": dataset.sha256, "builtin": dataset.builtin},
         "grader_version": GRADER_VERSION,
         "system_prompt": SYSTEM_PROMPT,
-        "options": OPTIONS,
+        "options": {**OPTIONS, "temperature": config["temperature"]} if config else OPTIONS,
+        "experiment": config["experiment"] if config else "benchmark",
+        "schedule_seed": 42,
+        "inference_seed": None,
+        "prompt_version": 1,
+        "cases": {case_id: {
+            "category": dataset.cases[case_id].category,
+            "prompt_sha256": sha256(dataset.cases[case_id].prompt.encode()).hexdigest(),
+        } for case_id in ids},
         "context": CONTEXT,
         "weights": {k: asdict(m) for k, m in models.items()},
         "case_ids": ids,
@@ -49,6 +78,7 @@ def build_plan(dataset: Dataset, preset: str, models: dict) -> dict:
 
 def preview(plan):
     print(f"Dataset: {plan['dataset']['name']} | SHA-256: {plan['dataset']['sha256']}")
+    print(f"Experiment: {plan['experiment']}")
     print(f"Preset: {plan['preset']} | Cases: {', '.join(plan['case_ids'])}")
     for label, model in plan["weights"].items():
         print(f"  {label}  {model['filename']}")

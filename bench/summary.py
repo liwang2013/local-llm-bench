@@ -2,7 +2,7 @@
 
 import csv
 from math import isfinite
-from statistics import median
+from .analytics import model_stats
 
 
 def number(value, digits=2):
@@ -51,38 +51,34 @@ def smoke_summary(models, report, path):
     print(f"Summary: {path}")
 
 
-def benchmark_summary(plan, results, path):
-    """Summarize terminal attempts only, keeping incorrect answers in latency samples."""
-
-    def middle(values, digits=2):
-        valid = [v for v in values if v is not None]
-        return number(median(valid), digits) if valid else "N/A"
-
-    planned = len(plan["case_ids"]) * len(plan["rounds"])
-    print(f"\n{plan['preset'].title()} summary (median timings and rates)")
-    layout = "{:<3} {:>8} {:>6} {:>9} {:>9} {:>8} {:>8} {:>8}"
-    print(layout.format("ID", "Correct", "Failed", "First ms", "Total ms", "TPS", "E2E TPS", "RSS GiB"))
+def write_rows(path, rows):
+    if not rows:
+        return
     with path.open("w", newline="", encoding="utf-8") as file:
-        writer = csv.writer(file)
-        writer.writerow(["id", "filename", "planned", "answered", "correct", "accuracy",
-                         "failed", "retries", "median_first_text_ms", "median_elapsed_ms",
-                         "median_tokens_per_second", "median_end_to_end_tokens_per_second",
-                         "median_peak_rss_gib"])
-        for label, model in plan["weights"].items():
-            rows = [r for r in results if r["model"] == label]
-            answered = [r for r in rows if r["status"] == "answered"]
-            correct = sum(r["correct"] for r in answered)
-            failed = len(rows) - len(answered)
-            retries = sum(r["attempt"] - 1 for r in rows)
-            measurements = [r["measurement"] for r in answered]
-            values = (
-                middle([m["first_text_ms"] for m in measurements], 1),
-                middle([m["elapsed_ms"] for m in measurements], 1),
-                middle([m["stats"].get("tokens_per_second") for m in measurements]),
-                middle([m["end_to_end_tokens_per_second"] for m in measurements]),
-                middle([r["memory"]["peak_rss_bytes"] / 2**30 for r in answered]),
-            )
-            writer.writerow([label, model["filename"], planned, len(answered), correct,
-                             correct/planned, failed, retries, *values])
-            print(layout.format(label, f"{correct}/{planned}", failed, *values))
-    print(f"Summary: {path}")
+        writer = csv.DictWriter(file, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows({key: "N/A" if value is None else value for key, value in row.items()}
+                         for row in rows)
+
+
+def benchmark_summary(plan, results, path, history=None):
+    """Write terminal scores and performance, including complete incorrect answers."""
+    if history is None:
+        # Older callers passed terminal rows alone. Reconstruct consumed retries.
+        history = results + [{**r, "attempt": 1, "status": "retry"}
+                             for r in results if r["attempt"] == 2]
+    rows = [model_stats(plan, results, history, label) for label in plan["weights"]]
+    formatted = []
+    for row in rows:
+        formatted.append({
+            k: (number(v, 1 if k.endswith("_ms") else 2)
+                if k.startswith(("median_", "p95_", "max_")) else v)
+            for k, v in row.items()
+        })
+    write_rows(path, formatted)
+    print(f"\n{plan['preset'].title()} summary: {path}")
+    for row in formatted:
+        print(f"{row['id']} | {row['correct']}/{row['planned']} correct | {row['failed']} failed"
+              f" | TTFT {row['median_first_text_ms']} ms | TPS {row['median_tokens_per_second']}"
+              f" | RSS {row['median_peak_rss_gib']} GiB")
+    return rows
