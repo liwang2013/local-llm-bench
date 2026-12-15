@@ -6,17 +6,18 @@ Benchmark four pinned Gemma 4 configurations on LM Studio, evaluate a bounded Py
 and resume a LangGraph workflow across process restarts. The offline example reproduces a
 measured report from 12 reviewed responses.
 
-[v0.2.0 release notes](docs/v0.2.0.md) · [MIT License](LICENSE)
+[Download v0.2.0 (ZIP)](https://github.com/liwang2013/local-llm-bench/releases/download/v0.2.0/local-llm-bench-0.2.0.zip) · [SHA-256](https://github.com/liwang2013/local-llm-bench/releases/download/v0.2.0/SHA256SUMS) · [Release notes](docs/v0.2.0.md) · [MIT License](LICENSE)
 
 ## Quick start without models
 
-Use Python 3.11 or later from the source directory.
+Extract the ZIP or clone this repository. From the source directory, use Python 3.11 or later.
 
 ```sh
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install .
 python -m bench report --run-dir examples/sample-run --out reports/sample
+diff examples/sample-run/expected-summary.csv reports/sample/summary.csv
 ```
 
 The [reviewed sample](examples/sample-run/README.md) contains recorded Quick responses and
