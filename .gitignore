@@ -40,3 +40,6 @@ dist/
 *.pages
 *Resume*.pdf
 *resume*.pdf
+
+# Private benchmark inputs
+/datasets/local/

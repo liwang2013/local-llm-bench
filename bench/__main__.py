@@ -1,7 +1,6 @@
-"""Command-line interface for local preflight and smoke tests."""
+"""Command-line interface for local inference checks and benchmarks."""
 
 import argparse
-import json
 import os
 import sys
 from datetime import datetime, timezone
@@ -11,14 +10,12 @@ import httpx
 
 from .catalog import catalog
 from .checks import CHECK_ERRORS, preflight, smoke_one
+from .dataset import load_dataset
+from .journal import save
+from .plan import PRESETS, build_plan, preview
+from .runner import benchmark
 from .studio import Studio
 from .summary import print_result, smoke_summary
-
-
-def save(report, path):
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    tmp.replace(path)
 
 
 def execute(studio, args, path):
@@ -65,13 +62,40 @@ def execute(studio, args, path):
 
 def main():
     parser = argparse.ArgumentParser(prog="python -m bench", description=__doc__)
-    parser.add_argument("command", choices=["doctor", "smoke"])
-    parser.add_argument("--model", choices=list("ABCD"), help="Check one configuration only")
-    parser.add_argument("--models-dir", type=Path, default=Path.home()/".lmstudio/models")
-    parser.add_argument("--port", type=int, default=1234)
-    parser.add_argument("--lms", default="lms", help="Local lms executable")
-    parser.add_argument("--out", type=Path, default=Path("runs"))
+    commands = parser.add_subparsers(dest="command", required=True)
+    local = argparse.ArgumentParser(add_help=False)
+    local.add_argument("--models-dir", type=Path, default=Path.home()/".lmstudio/models")
+    local.add_argument("--port", type=int, default=1234)
+    local.add_argument("--lms", default="lms", help="Local lms executable")
+    local.add_argument("--out", type=Path, default=Path("runs"))
+    for name in ("doctor", "smoke"):
+        check = commands.add_parser(name, parents=[local])
+        check.add_argument("--model", choices=list("ABCD"), help="Check one configuration only")
+
+    validate = commands.add_parser("validate", help="Check a JSONL dataset offline")
+    run = commands.add_parser("run", parents=[local], help="Run or preview a benchmark")
+    for cmd in (validate, run):
+        cmd.add_argument("--dataset", type=Path, help="Use every case in a custom JSONL file")
+    run.add_argument("--preset", choices=PRESETS, default="standard")
+    mode = run.add_mutually_exclusive_group()
+    mode.add_argument("--dry-run", action="store_true", help="Preview without loading models")
+    mode.add_argument("--resume", action="store_true", help="Resume the latest matching plan")
     args = parser.parse_args()
+
+    if args.command in ("run", "validate"):
+        try:
+            dataset = load_dataset(args.dataset)
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
+        if args.command == "validate":
+            print(f"Valid: {len(dataset.cases)} cases | SHA-256: {dataset.sha256}")
+            return 0
+        models = catalog()
+        plan = build_plan(dataset, args.preset, models)
+        preview(plan)
+        if args.dry_run:
+            return 0
+
     if not 1 <= args.port <= 65535:
         parser.error("Invalid port")
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
@@ -79,10 +103,20 @@ def main():
     headers = {}
     if token := os.getenv("LM_API_TOKEN"):
         headers["Authorization"] = f"Bearer {token}"
-    path.parent.mkdir(parents=True)
     with httpx.Client(base_url=f"http://127.0.0.1:{args.port}", timeout=90,
                       trust_env=False, headers=headers) as client:
-        return execute(Studio(client, args.lms), args, path)
+        studio = Studio(client, args.lms)
+        if args.command == "run":
+            try:
+                return benchmark(studio, args, path, models, dataset, plan)
+            except KeyboardInterrupt:
+                print("Interrupted. Repeat the command with --resume.", file=sys.stderr)
+                return 130
+            except CHECK_ERRORS as error:
+                print(f"Benchmark stopped: {error}", file=sys.stderr)
+                return 1
+        path.parent.mkdir(parents=True)
+        return execute(studio, args, path)
 
 
 if __name__ == "__main__":

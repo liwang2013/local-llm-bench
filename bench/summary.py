@@ -1,7 +1,8 @@
-"""Display measured smoke results and save the same metrics to CSV."""
+"""Display smoke and benchmark results and save the same metrics to CSV."""
 
 import csv
 from math import isfinite
+from statistics import median
 
 
 def number(value, digits=2):
@@ -47,4 +48,41 @@ def smoke_summary(models, report, path):
             name = name.replace("-it-", " ").upper()
             print(layout.format(model.label, name, status, *values))
             writer.writerow([model.label, model.filename, status, *values])
+    print(f"Summary: {path}")
+
+
+def benchmark_summary(plan, results, path):
+    """Summarize terminal attempts only, keeping incorrect answers in latency samples."""
+
+    def middle(values, digits=2):
+        valid = [v for v in values if v is not None]
+        return number(median(valid), digits) if valid else "N/A"
+
+    planned = len(plan["case_ids"]) * len(plan["rounds"])
+    print(f"\n{plan['preset'].title()} summary (median timings and rates)")
+    layout = "{:<3} {:>8} {:>6} {:>9} {:>9} {:>8} {:>8} {:>8}"
+    print(layout.format("ID", "Correct", "Failed", "First ms", "Total ms", "TPS", "E2E TPS", "RSS GiB"))
+    with path.open("w", newline="", encoding="utf-8") as file:
+        writer = csv.writer(file)
+        writer.writerow(["id", "filename", "planned", "answered", "correct", "accuracy",
+                         "failed", "retries", "median_first_text_ms", "median_elapsed_ms",
+                         "median_tokens_per_second", "median_end_to_end_tokens_per_second",
+                         "median_peak_rss_gib"])
+        for label, model in plan["weights"].items():
+            rows = [r for r in results if r["model"] == label]
+            answered = [r for r in rows if r["status"] == "answered"]
+            correct = sum(r["correct"] for r in answered)
+            failed = len(rows) - len(answered)
+            retries = sum(r["attempt"] - 1 for r in rows)
+            measurements = [r["measurement"] for r in answered]
+            values = (
+                middle([m["first_text_ms"] for m in measurements], 1),
+                middle([m["elapsed_ms"] for m in measurements], 1),
+                middle([m["stats"].get("tokens_per_second") for m in measurements]),
+                middle([m["end_to_end_tokens_per_second"] for m in measurements]),
+                middle([r["memory"]["peak_rss_bytes"] / 2**30 for r in answered]),
+            )
+            writer.writerow([label, model["filename"], planned, len(answered), correct,
+                             correct/planned, failed, retries, *values])
+            print(layout.format(label, f"{correct}/{planned}", failed, *values))
     print(f"Summary: {path}")

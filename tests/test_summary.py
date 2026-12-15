@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from bench.__main__ import execute
-from bench.summary import metrics
+from bench.summary import benchmark_summary, metrics
 
 
 class SummaryTests(unittest.TestCase):
@@ -59,3 +59,19 @@ class SummaryTests(unittest.TestCase):
         self.assertIn("TPS 15.38 | E2E TPS 5.00", live)
         self.assertIn("TPS E2E TPS", " ".join(table.split()))
         self.assertIn("15.38 5.00", " ".join(table.split()))
+
+    def test_benchmark_includes_incorrect_responses_but_excludes_failures(self):
+        plan = {"case_ids": ["x", "y", "z"], "rounds": [{}], "preset": "quick",
+                "weights": {"A": {"filename": "fake.gguf"}}}
+        good = {**self.row, "status": "answered", "model": "A", "attempt": 1, "correct": True}
+        wrong = {**good, "correct": False, "attempt": 2,
+                 "measurement": {**good["measurement"], "elapsed_ms": 200}}
+        failed = {"status": "failed", "model": "A", "attempt": 1}
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
+            path = Path(tmp) / "summary.csv"
+            benchmark_summary(plan, [good, wrong, failed], path)
+            with path.open(newline="") as file:
+                row = next(csv.DictReader(file))
+        self.assertEqual(float(row["accuracy"]), 1/3)
+        self.assertEqual(row["median_elapsed_ms"], "300.0")
+        self.assertEqual((row["failed"], row["retries"], row["answered"]), ("1", "1", "2"))

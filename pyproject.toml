@@ -16,4 +16,4 @@ local-llm-bench = "bench.__main__:main"
 packages = ["bench"]
 
 [tool.setuptools.data-files]
-"share/local-llm-bench" = ["configs/models.yaml"]
+"share/local-llm-bench" = ["configs/models.yaml", "datasets/builtin.jsonl"]

@@ -2,9 +2,9 @@
 
 How much memory and response time can a local assistant save by moving from Q8_0 to Q4_K_M? Can it still recover when a tool fails or a user supplies the wrong job ID?
 
-**Phase 1 is available.** Check the local environment and send one warm-up plus one measured prompt to each of four GGUF configurations. This smoke test verifies the measurement pipeline. Repeated benchmarks and agent evaluations are planned.
+**Phase 2 is available.** Validate a JSONL question set offline, preview its request count, and run a scored Quick benchmark across four Gemma 4 configurations. The smoke test remains available for checking the local inference setup.
 
-## Run the smoke test
+## Install
 
 Use Python 3.11+, macOS on Apple Silicon, LM Studio with its llama.cpp runtime, the [lms CLI](https://lmstudio.ai/docs/cli), and `lsof`. These commands assume a shell in the project root.
 
@@ -16,7 +16,20 @@ python -m pip install --no-build-isolation --no-deps .
 python -m unittest discover -v
 ```
 
-The tests run offline after installation. For live inference, download the following files through LM Studio. The [manifest](configs/models.yaml) pins the source revisions, byte counts and SHA-256 digests. Budget about 37 GB for text weights plus space for any extra files LM Studio downloads.
+## Validate and preview offline
+
+These commands and the unit tests work without running LM Studio or downloading weights.
+
+```sh
+python -m bench validate
+python -m bench validate --dataset examples/custom.jsonl
+python -m bench run --preset quick --dry-run
+python -m bench run --preset standard --dataset examples/custom.jsonl --dry-run
+```
+
+## Prepare LM Studio
+
+For live inference, download the following files through LM Studio. The [manifest](configs/models.yaml) pins the source revisions, byte counts and SHA-256 digests. Budget about 37 GB for text weights plus space for any extra files LM Studio downloads.
 
 | ID | Pinned source | Filename |
 | --- | --- | --- |
@@ -33,10 +46,36 @@ python -m bench doctor
 python -m bench smoke
 ```
 
-- To check just one file, add `--model A` to either command. Full runs skip missing or mismatched files, test the remaining ready configurations, and exit nonzero on any blocked or failed check.
+- To check just one file, add `--model A` to either command. Smoke checks skip missing or mismatched files, test the remaining ready configurations, and exit nonzero on any blocked or failed check.
 - Override `--models-dir` (default `~/.lmstudio/models`), `--lms`, `--port`, or `--out` as needed. The models directory should contain the publisher folder shown by `lms ls --json`. For authenticated local HTTP requests set `LM_API_TOKEN` in the environment.
 - Each command writes a local `runs/<run-id>/manifest.json` with environment details. Keep these records private until reviewed. A new check hashes the weights again, which can take several seconds.
 - If loading fails, inspect the estimate, compare the path and quantization in `lms ls --json` with the pinned file, then check `lms ps --json`. A missing worker or ambiguous process match fails the test to avoid recording unrelated memory.
+
+## Run Quick
+
+```sh
+python -m bench run --preset quick
+```
+
+Quick runs E1 (extraction), R1 (compensation arithmetic) and T2 (tool selection) once on each model. The CLI shuffles the selected IDs once per round and shares that order across configurations. Each model receives a separate warm-up. Quick has only one response per case and configuration, so it does not estimate repeatability or P95 latency.
+
+If you interrupt the run with Ctrl+C, resume with the same arguments and output directory.
+
+```sh
+python -m bench run --preset quick --resume
+```
+
+The latest matching plan is selected by dataset hash, case order, model pins, grading version and inference settings. A changed plan starts a new run. Resuming a complete run rebuilds its summary without sending requests. Keep one active process per run. A request interrupted before it was saved may be sent again.
+
+Each run has a private directory under `runs/` by default.
+
+| File | Contents |
+| --- | --- |
+| `manifest.json` | Frozen schedule, environment checks, model loads, warm-ups and completion counts |
+| `requests.jsonl` | One record per attempt, including output text, grade, streaming statistics and RSS samples for completed responses |
+| `summary.csv` | One row per model with counts, accuracy and medians of first visible text latency, total latency, TPS, end-to-end TPS and per-request peak RSS |
+
+A timeout or interrupted stream gets at most one retry. Only the terminal outcome counts. Incorrect answers remain in timing samples. Accuracy uses planned requests as the denominator. A nonzero exit code indicates an execution or validation failure. A valid run can score below 100%.
 
 ### Read the smoke summary
 
@@ -59,25 +98,42 @@ In each model record, compare `measurement.first_text_ms` with `measurement.stat
 
 The four smoke checks passed on an Apple M5 with 24 GB of unified memory, LM Studio 0.4.26+4 and the Metal llama.cpp runtime 2.86.1. All four used the same prompt and returned `OK`. Each instance was unloaded after the check. Latency comparisons require the repeated measurements planned below.
 
-## What the benchmark will measure
+The first built-in Quick run completed all 12 unique requests after an intentional interruption at 2/12 and a resume. All four configurations passed E1 and R1. For T2, the three 12B variants proposed the right tool and job IDs but added an undeclared `comparison_criterion` argument. E4B Q6 passed the strict argument check. This is one tool prompt per configuration. The result cannot establish a model ranking or a quantization effect.
+
+## Benchmark design
 
 The study will use LM Studio with the llama.cpp engine on one machine. Three [Gemma 4 12B IT](https://huggingface.co/unsloth/gemma-4-12b-it-GGUF/tree/main) files (Q4_K_M, Q6_K, Q8_0) will isolate the effect of quantization. A fourth configuration, [Gemma 4 E4B IT](https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF/tree/main) Q6_K, will test a different question. At roughly 7 GB per file, how does E4B Q6 compare with 12B Q4 in memory use, responsiveness, and accuracy?
 
-| Planned preset | Built-in questions | Repeats per configuration | Requests across four configurations |
+| Preset | Built-in questions | Repeats per configuration | Requests across four configurations |
 | --- | ---: | ---: | ---: |
 | Quick | 3 | 1 | 12 |
 | Standard (default) | 8 | 3 | 96 |
 | Full | 12 | 5 | 240 |
 
-The inference report will track time to first visible text, end-to-end latency, output tokens per second, and sampled peak process RSS. RSS can miss GPU allocations. Five identical wrong answers would score 100% agreement and 0% accuracy. Quick runs have no repeated answers, so agreement is unavailable.
+Omitting `--preset` selects Standard. Use `--dry-run` to check the workload before running it. Quick is the live acceptance target for Phase 2. Extended reporting for repeated measurements is planned for Phase 3. Five identical wrong answers would score 100% agreement and 0% accuracy.
 
 The optional sampling comparison (80 requests at temperature 0.7) and multi-step evaluation (48 tasks) will run separately.
 
 ## Question format
 
-The [built-in set](datasets/builtin.jsonl) has three questions each on extraction, reasoning, tool selection, and error handling. The planned `--dataset` option will use every row in a custom UTF-8 JSONL file. The preset controls how often each row runs. The [two-row example](examples/custom.jsonl) gives 8, 24, or 40 requests.
+The [built-in set](datasets/builtin.jsonl) has three questions each on extraction, reasoning, tool selection, and error handling. The `--dataset` option replaces the built-in set and uses every row in a custom UTF-8 JSONL file. The preset controls how often each row runs. The [two-row example](examples/custom.jsonl) gives 8, 24, or 40 requests.
 
-Each row contains a unique `id`, a `category`, a `prompt`, a `grader` (`exact`, `numeric`, `json`, or `tool_call`), and an `expected` answer. Only the prompt is sent to the model. Tool selection questions score a proposed JSON action without executing it.
+Each row contains a unique `id`, a `category`, a `prompt`, a `grader` (`exact`, `numeric`, `json`, or `tool_call`), and an `expected` answer. Only the prompt and a fixed system instruction are sent as model input. Tool selection questions score a proposed JSON action without executing it.
+
+```json
+{"id":"C1","category":"math","prompt":"Return only the sum of 7 and 8.","grader":"numeric","expected":15}
+```
+
+Put one object per line in a UTF-8 file. Keep personal data sets in the ignored `datasets/local/` directory. Run `python -m bench run --preset quick --dataset examples/custom.jsonl` to use both sample questions on every model.
+
+| Grader | Rule |
+| --- | --- |
+| `exact` | Match text after trimming surrounding whitespace. Case matters. |
+| `numeric` | Compare finite JSON numbers by value. Units, booleans and quoted numbers fail. |
+| `json` | Match all fields, types and array positions. Object key order and JSON formatting may differ. |
+| `tool_call` | Require exactly a nonempty `tool` name and an `arguments` object. Match both against the answer key. |
+
+The JSON graders reject duplicate keys, Markdown fences and extra commentary. Invalid data files fail before any model is loaded. Model formatting errors count as wrong answers and are never retried.
 
 ## Example recovery task
 

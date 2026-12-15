@@ -19,6 +19,10 @@ OPTIONS = {
 }
 
 
+class IncompleteStream(ValueError):
+    """The connection ended before a complete SSE result arrived."""
+
+
 def events(lines: Iterable[str]):
     """HTTPX joins byte chunks into lines. Blank lines delimit SSE events."""
     data = []
@@ -33,7 +37,7 @@ def events(lines: Iterable[str]):
         elif line.startswith("data:"):
             data.append(line[5:].removeprefix(" "))
     if data:
-        raise ValueError("Unterminated SSE frame")
+        raise IncompleteStream("Unterminated SSE frame")
 
 
 def read_stream(lines, instance, started_ns, clock=perf_counter_ns):
@@ -67,6 +71,8 @@ def read_stream(lines, instance, started_ns, clock=perf_counter_ns):
             end_ns = now
             result = event.get("result")
         trace.append({"event": kind, "offset_ms": (now - started_ns) / 1e6})
+    if end_ns is None:
+        raise IncompleteStream("Stream closed before chat.end")
     if not isinstance(result, dict) or result.get("model_instance_id") != instance:
         raise ValueError("Incomplete stream or wrong final instance")
     if first_ns is None:
@@ -92,8 +98,10 @@ def read_stream(lines, instance, started_ns, clock=perf_counter_ns):
     }
 
 
-def chat(client: httpx.Client, instance: str, prompt: str) -> dict:
+def chat(client: httpx.Client, instance: str, prompt: str, *, system_prompt=None) -> dict:
     payload = {"model": instance, "input": prompt, **OPTIONS}
+    if system_prompt is not None:
+        payload["system_prompt"] = system_prompt
     start = perf_counter_ns()
     with client.stream("POST", "/api/v1/chat", json=payload) as response:
         if response.is_error:
