@@ -1,0 +1,2 @@
+{"id":"C1","category":"arithmetic","grader":"numeric","prompt":"A team reviews 7 applications per day for 6 days. Return only the total as an integer.","expected":42}
+{"id":"C2","category":"classification","grader":"exact","prompt":"A job requires no office visits and all work is done from home. Output one lowercase label only: remote, hybrid or onsite.","expected":"remote"}
