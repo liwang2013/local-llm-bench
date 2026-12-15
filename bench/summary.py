@@ -55,7 +55,7 @@ def write_rows(path, rows):
     if not rows:
         return
     with path.open("w", newline="", encoding="utf-8") as file:
-        writer = csv.DictWriter(file, fieldnames=list(rows[0]))
+        writer = csv.DictWriter(file, fieldnames=list(rows[0]), lineterminator="\n")
         writer.writeheader()
         writer.writerows({key: "N/A" if value is None else value for key, value in row.items()}
                          for row in rows)

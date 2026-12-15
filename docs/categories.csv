@@ -1,0 +1,17 @@
+id,category,cases,planned,answered,correct,accuracy,wrong,failed,unfinished
+A,error_handling,3,15,15,15,1.0,0,0,0
+A,extraction,3,15,15,15,1.0,0,0,0
+A,reasoning,3,15,15,10,0.6666666666666666,5,0,0
+A,tool_calling,3,15,15,5,0.3333333333333333,10,0,0
+B,error_handling,3,15,15,15,1.0,0,0,0
+B,extraction,3,15,15,15,1.0,0,0,0
+B,reasoning,3,15,15,10,0.6666666666666666,5,0,0
+B,tool_calling,3,15,15,5,0.3333333333333333,10,0,0
+C,error_handling,3,15,15,15,1.0,0,0,0
+C,extraction,3,15,15,15,1.0,0,0,0
+C,reasoning,3,15,15,10,0.6666666666666666,5,0,0
+C,tool_calling,3,15,15,5,0.3333333333333333,10,0,0
+D,error_handling,3,15,15,15,1.0,0,0,0
+D,extraction,3,15,15,15,1.0,0,0,0
+D,reasoning,3,15,15,10,0.6666666666666666,5,0,0
+D,tool_calling,3,15,15,10,0.6666666666666666,5,0,0

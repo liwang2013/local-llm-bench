@@ -126,6 +126,12 @@ def reconstruct(run_dir, root=Path("runs"), out=None, compare_full=None):
                   *table(["ID", "Temperature", "Correct / planned", "Agreement", "Comparable pairs"],
                          [(r["id"], r["temperature"], f"{r['correct']}/{r['planned']}",
                            number(r["agreement"]), r["agreement_pairs"]) for r in sampling])]
+    from .charts import draw_report
+
+    charts = draw_report(out, overview, category_rows)
+    if charts:
+        lines += ["", "## Performance charts", "",
+                  *[f"![Performance comparison]({chart})" for chart in charts]]
     (out / "report.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     print(f"Run {manifest['run_id']} ({plan['dataset']['name']}, {plan['preset']}) | Report: {out}")
     return out

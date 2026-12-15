@@ -72,6 +72,11 @@ def main():
         check = commands.add_parser(name, parents=[local])
         check.add_argument("--model", choices=list("ABCD"), help="Check one configuration only")
 
+    demo = commands.add_parser("demo", parents=[local], help="Execute one validated tool action")
+    demo.add_argument("--case", choices=["compare-two-jobs"], required=True)
+    demo.add_argument("--model", choices=list("ABCD"), default="D")
+    demo.add_argument("--compare-run", type=Path, help="Show available saved T2 answers first")
+
     validate = commands.add_parser("validate", help="Check a JSONL dataset offline")
     run = commands.add_parser("run", parents=[local], help="Run or preview a benchmark")
     for cmd in (validate, run):
@@ -137,6 +142,14 @@ def main():
                 return 130
             except CHECK_ERRORS as error:
                 print(f"Benchmark stopped: {error}", file=sys.stderr)
+                return 1
+        if args.command == "demo":
+            from .demo import demo
+
+            try:
+                return demo(studio, args, path, catalog())
+            except CHECK_ERRORS as error:
+                print(f"Demo stopped: {error}", file=sys.stderr)
                 return 1
         path.parent.mkdir(parents=True)
         return execute(studio, args, path)

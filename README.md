@@ -4,17 +4,24 @@ How much memory and response time can a local assistant save by moving from Q8_0
 
 Run a scored single-turn benchmark across four pinned Gemma 4 configurations. Validate your own JSONL dataset, preview the workload, or rebuild a completed report from its saved records without a model server.
 
-## Install
+## Quick start without models
 
-Use Python 3.11+, macOS on Apple Silicon, LM Studio with its llama.cpp runtime, the [lms CLI](https://lmstudio.ai/docs/cli), and `lsof`. These commands assume a shell in the project root.
+Use Python 3.11 or later from the source directory.
 
 ```sh
-python3.11 -m venv .venv
+python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install -r requirements.lock
-python -m pip install --no-build-isolation --no-deps .
-python -m unittest discover -v
+python -m pip install .
+python -m bench report --run-dir examples/sample-run --out reports/sample
 ```
+
+The [reviewed sample](examples/sample-run/README.md) contains recorded Quick responses and
+a reference CSV. Report generation runs locally with the API stopped and no model weights.
+
+![Full 12B quantization comparison](docs/quantization.svg)
+
+See the [measured results](docs/results.md), [architecture and methodology](docs/methodology.md),
+and [contribution guide](CONTRIBUTING.md).
 
 ## Validate and preview offline
 
@@ -29,6 +36,8 @@ python -m bench run --preset standard --dataset examples/custom.jsonl --dry-run
 
 ## Prepare LM Studio
 
+Live inference has been verified on macOS with Apple Silicon, LM Studio with its llama.cpp
+Metal runtime, the [lms CLI](https://lmstudio.ai/docs/cli), and `lsof`.
 For live inference, download the following files through LM Studio. The [manifest](configs/models.yaml) pins the source revisions, byte counts and SHA-256 digests. Budget about 37 GB for text weights plus space for any extra files LM Studio downloads.
 
 | ID | Pinned source | Filename |
@@ -176,15 +185,27 @@ Put one object per line in a UTF-8 file. Keep personal data sets in the ignored 
 
 The JSON graders reject duplicate keys, Markdown fences and extra commentary. Invalid data files fail before any model is loaded. Model formatting errors count as wrong answers and are never retried.
 
-## Example recovery task
+## Single-step tool demo
 
-A user asks which of two fictional jobs requires fewer days in the office. In the normal scenario, J101 requires two days and J205 requires none. The expected choice is J205.
+```sh
+python -m bench demo --case compare-two-jobs --model D
+python -m bench demo --case compare-two-jobs --model D --compare-run "$FULL_RUN"
+```
 
-In the recovery scenario, the tool returns `JOB_NOT_FOUND` for J205. The assistant should ask for a correction. The simulated user supplies J206, which requires five days in the office. The assistant must retrieve that record and change its recommendation to J101. The scorer will check the retrieved evidence as well as the final choice.
+The demo reuses built-in T2 and checks the proposed tool and arguments before comparing
+fictional J101 and J205. It logs its own warm-up, timing, validation outcome and tool result.
+The optional saved run shows how the other quantizations answered the same prompt.
 
-## Planned releases
+## Troubleshooting
 
-- **v0.1.0** — Run a local inference benchmark or rebuild a sample report without installing a model server. The release will include installation instructions, a small example dataset, and a description of the measurement limits.
-- **v0.2.0** — Replay multi-step tasks with missing information, invalid IDs, and tool timeouts. The evaluation will report task completion, recovery, tool selection, step counts, and resource use.
+| Symptom | Action |
+| --- | --- |
+| Server unavailable | Start the local API and confirm the same port with `lms server status` and `doctor`. |
+| Wrong quantization or checksum | Check the exact filename, publisher, pinned digest, and path in `lms ls --json`. |
+| Another instance is loaded | Review `lms ps` and release your other work before running. |
+| Run interrupted | Repeat the same run with `--resume` and the same output root. |
+| Model proposes extra fields | Check the saved JSON and grading reason. Extra undeclared arguments count as wrong. |
+| Empty or unavailable RSS | Check `lsof` and process access. Ambiguous or missing samples appear as N/A. |
+| Offline CSV differs | Confirm the source archive, dataset hash, Python environment, and locked dependencies. |
 
-Model weights will be downloaded separately from their publishers. The experiment uses synthetic job listings and scripted user replies.
+See the [v0.1.0 release notes](docs/v0.1.0.md) for the local inference release.
