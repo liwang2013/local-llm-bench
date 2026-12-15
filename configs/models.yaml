@@ -1,0 +1,29 @@
+# SHA-256 and byte counts refer to the text weights, excluding any projector.
+A:
+  repo: unsloth/gemma-4-12b-it-GGUF
+  revision: fc034cfff751157913579611efad8462ac1be606
+  filename: gemma-4-12b-it-Q4_K_M.gguf
+  quantization: Q4_K_M
+  bytes: 7121861440
+  sha256: 0a270ec9fe6b34f4a0d33992b6135117b484ebc4766ab76b51d4ae8c457e4c42
+B:
+  repo: unsloth/gemma-4-12b-it-GGUF
+  revision: fc034cfff751157913579611efad8462ac1be606
+  filename: gemma-4-12b-it-Q6_K.gguf
+  quantization: Q6_K
+  bytes: 9786022720
+  sha256: 6f394336500bb5409bd68c31aa9d75097b5e6104f6cf30c82a09a7b64df41faf
+C:
+  repo: unsloth/gemma-4-12b-it-GGUF
+  revision: fc034cfff751157913579611efad8462ac1be606
+  filename: gemma-4-12b-it-Q8_0.gguf
+  quantization: Q8_0
+  bytes: 12669647680
+  sha256: f20e7ff1be28c283eeeb18fc895733791c56a5851d5cd3fe9691b7f7d12afa72
+D:
+  repo: unsloth/gemma-4-E4B-it-GGUF
+  revision: bfc15c382204943c3a8fff0c750b94ae2364d7a3
+  filename: gemma-4-E4B-it-Q6_K.gguf
+  quantization: Q6_K
+  bytes: 7074929792
+  sha256: fd83f3ef44d22e00ff0f638753dde9a66a83e8ccf79c11024f47d383c489531b

@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "local-llm-bench"
+version = "0.1.0.dev1"
+description = "Local Gemma inference checks for LM Studio"
+requires-python = ">=3.11"
+dependencies = ["httpx>=0.28,<0.29", "psutil>=6,<8", "PyYAML>=6,<7"]
+
+[project.scripts]
+local-llm-bench = "bench.__main__:main"
+
+[tool.setuptools]
+packages = ["bench"]
+
+[tool.setuptools.data-files]
+"share/local-llm-bench" = ["configs/models.yaml"]
