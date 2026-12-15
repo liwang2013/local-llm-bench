@@ -93,6 +93,23 @@ def main():
     mode = run.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", help="Preview without loading models")
     mode.add_argument("--resume", action="store_true", help="Resume the latest matching plan")
+    agent = commands.add_parser("agent", help="Run and score multi-step job comparisons")
+    agent_commands = agent.add_subparsers(dest="agent_command", required=True)
+    agent_report = agent_commands.add_parser("report", help="Rebuild a saved agent report")
+    agent_source = agent_report.add_mutually_exclusive_group(required=True)
+    agent_source.add_argument("--latest", action="store_true")
+    agent_source.add_argument("--run-dir", type=Path)
+    agent_report.add_argument("--runs-root", type=Path, default=Path("runs"))
+    agent_report.add_argument("--out", type=Path)
+    agent_demo = agent_commands.add_parser("demo", parents=[local])
+    agent_demo.add_argument("--case", choices=["compare-two-jobs", "missing-id", "correct-id", "timeout-once"],
+                            required=True)
+    agent_demo.add_argument("--model", choices=list("ABCD"), default="C")
+    agent_eval = agent_commands.add_parser("eval", parents=[local])
+    agent_eval.add_argument("--config", type=Path)
+    agent_mode = agent_eval.add_mutually_exclusive_group()
+    agent_mode.add_argument("--dry-run", action="store_true")
+    agent_mode.add_argument("--resume", action="store_true")
     args = parser.parse_args()
 
     if args.command == "report":
@@ -124,10 +141,27 @@ def main():
         if args.dry_run:
             return 0
 
+    if args.command == "agent":
+        from .agent_eval import agent_report, evaluation_plan, latest_agent
+
+        try:
+            if args.agent_command == "report":
+                agent_report(args.run_dir or latest_agent(args.runs_root), args.out)
+                return 0
+            models = catalog()
+            if args.agent_command == "eval":
+                plan = evaluation_plan(models, args.config)
+                print(f"Agent evaluation | {plan['engine']} | {plan['planned']} planned tasks", flush=True)
+                if args.dry_run:
+                    return 0
+        except CHECK_ERRORS as error:
+            parser.error(str(error))
+
     if not 1 <= args.port <= 65535:
         parser.error("Invalid port")
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-    path = args.out / f"{args.command}-{stamp}" / "manifest.json"
+    kind = f"agent-{args.agent_command}" if args.command == "agent" else args.command
+    path = args.out / f"{kind}-{stamp}" / "manifest.json"
     headers = {}
     if token := os.getenv("LM_API_TOKEN"):
         headers["Authorization"] = f"Bearer {token}"
@@ -142,6 +176,19 @@ def main():
                 return 130
             except CHECK_ERRORS as error:
                 print(f"Benchmark stopped: {error}", file=sys.stderr)
+                return 1
+        if args.command == "agent":
+            from .agent_eval import agent_demo, evaluate
+
+            try:
+                if args.agent_command == "eval":
+                    return evaluate(studio, args, path, models, plan)
+                return agent_demo(studio, args, path, models)
+            except KeyboardInterrupt:
+                print("Agent interrupted. Repeat an evaluation with --resume.", file=sys.stderr)
+                return 130
+            except CHECK_ERRORS as error:
+                print(f"Agent stopped: {error}", file=sys.stderr)
                 return 1
         if args.command == "demo":
             from .demo import demo

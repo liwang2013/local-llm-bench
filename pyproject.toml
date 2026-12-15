@@ -4,11 +4,11 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "local-llm-bench"
-version = "0.1.0"
+version = "0.2.0"
 description = "Reproducible local LLM benchmarking and offline analysis for LM Studio"
 readme = "README.md"
 requires-python = ">=3.11"
-dependencies = ["httpx>=0.28,<0.29", "psutil>=6,<8", "PyYAML>=6,<7", "matplotlib>=3.9,<4"]
+dependencies = ["httpx>=0.28,<0.29", "psutil>=6,<8", "PyYAML>=6,<7", "matplotlib>=3.9,<4", "jsonschema>=4.23,<5"]
 
 [project.scripts]
 local-llm-bench = "bench.__main__:main"
@@ -17,4 +17,4 @@ local-llm-bench = "bench.__main__:main"
 packages = ["bench"]
 
 [tool.setuptools.data-files]
-"share/local-llm-bench" = ["configs/models.yaml", "configs/sampling.yaml", "datasets/builtin.jsonl"]
+"share/local-llm-bench" = ["configs/models.yaml", "configs/sampling.yaml", "configs/agent.yaml", "datasets/builtin.jsonl"]

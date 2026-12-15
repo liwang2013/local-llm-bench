@@ -1,0 +1,7 @@
+repetitions: 3
+max_steps: 6
+scenarios:
+  - compare-two-jobs
+  - missing-id
+  - correct-id
+  - timeout-once

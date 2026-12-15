@@ -209,3 +209,26 @@ The optional saved run shows how the other quantizations answered the same promp
 | Offline CSV differs | Confirm the source archive, dataset hash, Python environment, and locked dependencies. |
 
 See the [v0.1.0 release notes](docs/v0.1.0.md) for the local inference release.
+
+## Multi-step Agent
+
+The plain Python agent evaluates fictional job comparisons through an explicit loop. Each
+decision receives the original request, confirmed IDs, retrieved evidence, tool observations
+and remaining step budget. A JSON Schema and state checks gate every tool call. The final
+recommendation is graded against the scenario and evidence actually retrieved.
+
+```sh
+python -m bench agent demo --case correct-id --model C
+python -m bench agent eval --config configs/agent.yaml --dry-run
+python -m bench agent eval --config configs/agent.yaml --resume
+python -m bench agent report --latest
+```
+
+Four configurations run four scenarios across three repetitions, for 48 tasks. The scenarios
+cover a normal comparison, missing ID, incorrect ID, and a one-time tool timeout.
+Every task starts with a fresh state and has six decisions. Simulated user clarification
+is part of the trace. On interruption, resume skips complete tasks and restarts the current
+one while retaining its earlier trace. Single-turn summaries and agent reports use separate
+run prefixes and record types.
+
+See the [v0.2.0 release notes](docs/v0.2.0.md) for the agent evaluation release.
