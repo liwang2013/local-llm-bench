@@ -130,7 +130,12 @@ def choose_step(state, decide):
         action, code, detail = validate_action(record["text"], state)
         record.update(action=action, validation=code, detail=detail)
     except AgentTransportError as error:
-        record.update(validation="MODEL_TRANSPORT", detail=str(error), transport=error.attempts)
+        detail = str(error)
+        context_error = any(phrase in detail.lower() for phrase in (
+            "context length", "context window", "context limit", "context_length_exceeded"
+        ))
+        record.update(validation="CONTEXT_LIMIT" if context_error else "MODEL_TRANSPORT",
+                      detail=detail, transport=error.attempts)
     record["decision_ms"] = (perf_counter() - started) * 1000
     return record
 
@@ -179,7 +184,7 @@ def apply_step(state, record, reply=None):
     record["tool_correct"] = record["tool_attempt"] and code is None
     if code:
         outcome = {"error": code, "detail": record["detail"]}
-        if code == "MODEL_TRANSPORT":
+        if code in ("MODEL_TRANSPORT", "CONTEXT_LIMIT"):
             state.update(status="failed", reason=code)
     else:
         args = action["arguments"]

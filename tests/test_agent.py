@@ -6,7 +6,7 @@ from unittest.mock import patch
 import httpx
 
 from bench.agent import initial_state, live_decider, run_plain
-from bench.agent_eval import evaluation_plan, summarize_task
+from bench.agent_eval import contextual_calls, evaluation_plan, summarize_task
 from bench.catalog import catalog
 from tests.test_stream import DELTA, END, START, wire
 
@@ -107,6 +107,16 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(state["fault_triggered"], "TIMEOUT")
         self.assertEqual(requests[0], requests[1])
 
+    def test_context_overflow_is_terminal_without_a_second_request(self):
+        def respond(req):
+            return httpx.Response(400, text="Requested context length exceeds limit")
+
+        with httpx.Client(base_url="http://localhost", transport=httpx.MockTransport(respond)) as client:
+            state = run_plain(initial_state("compare-two-jobs"), live_decider(client, "demo", None))
+        self.assertEqual(state["reason"], "CONTEXT_LIMIT")
+        self.assertEqual(len(state["steps"]), 1)
+        self.assertEqual(len(state["steps"][0]["transport"]), 1)
+
     def test_final_transport_error_is_saved(self):
         def respond(req):
             raise httpx.ReadTimeout("injected transport timeout")
@@ -115,6 +125,18 @@ class AgentTests(unittest.TestCase):
             state = run_plain(initial_state("compare-two-jobs"), live_decider(client, "demo", None))
         self.assertEqual(state["reason"], "MODEL_TRANSPORT")
         self.assertEqual(len(state["steps"][0]["transport"]), 2)
+
+    def test_contextual_calls_distinguish_recovery_from_redundant_reads(self):
+        timeout = run_plain(initial_state("timeout-once"), scripted(SCRIPTS["timeout-once"]))
+        self.assertEqual(contextual_calls(timeout["steps"]), 2)
+        normal = run_plain(initial_state("compare-two-jobs"), scripted([compare(), compare(), final()]))
+        self.assertEqual(contextual_calls(normal["steps"]), 1)
+        correction = [compare(), action("lookup_job", job_id="J205"),
+                      action("ask_user", missing_field="corrected_job_id"),
+                      compare("J206"), final("J206", 5, "J101")]
+        task = run_plain(initial_state("correct-id"), scripted(correction))
+        self.assertEqual(contextual_calls(task["steps"]), 3)
+        self.assertEqual(sum(s["tool_correct"] for s in task["steps"]), 4)
 
     def test_eval_plan_has_48_unique_tasks(self):
         plan = evaluation_plan(catalog(), Path("configs/agent.yaml"))
@@ -146,7 +168,7 @@ class AgentTests(unittest.TestCase):
         turns = []
         interrupted = False
 
-        def reply(studio, instance, worker, task, root):
+        def reply(studio, instance, worker, task, root, *, engine="python"):
             nonlocal interrupted
             case = task["scenario"]
             key = f"{task['model']}/{case}/{task['round']}"

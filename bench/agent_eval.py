@@ -4,7 +4,6 @@ import json
 import os
 from collections import Counter
 from dataclasses import asdict
-from pathlib import Path
 from statistics import mean, median
 from time import perf_counter
 from uuid import uuid4
@@ -23,7 +22,7 @@ from .studio import CONTEXT
 from .summary import number, write_rows
 
 
-def evaluation_plan(models, config=None):
+def evaluation_plan(models, config=None, engine="python"):
     if config is not None:
         source = yaml.safe_load(config.read_text(encoding="utf-8"))
         if source != {"repetitions": 3, "max_steps": MAX_STEPS, "scenarios": list(SCENARIOS)}:
@@ -34,7 +33,7 @@ def evaluation_plan(models, config=None):
         for index in range(3) for label in labels[index:] + labels[:index]
         for case in SCENARIOS
     ]
-    return {"experiment": "agent", "engine": "python", "planned": len(schedule),
+    return {"experiment": "agent", "engine": engine, "planned": len(schedule),
             "schedule": schedule, "max_steps": MAX_STEPS, "system_prompt": SYSTEM_PROMPT,
             "prompt_version": PROMPT_VERSION, "tool_version": TOOL_VERSION,
             "grader_version": GRADER_VERSION, "options": OPTIONS, "context": CONTEXT,
@@ -74,7 +73,7 @@ def summarize_task(state, task, attempt, elapsed_ms):
     return {**task, "task_id": identity(task), "attempt_id": attempt, "status": state["status"],
             "success": state["status"] == "passed", "reason": state["reason"], "final": state["final"],
             "fault": state["fault_triggered"], "clarified": state["clarified"], "steps": len(steps),
-            "invalid_actions": sum(s["validation"] not in (None, "MODEL_TRANSPORT") for s in steps),
+            "invalid_actions": sum(s["validation"] not in (None, "MODEL_TRANSPORT", "CONTEXT_LIMIT") for s in steps),
             "tool_calls": sum(s["tool_attempt"] for s in steps),
             "correct_tool_calls": sum(s["tool_correct"] for s in steps),
             "model_requests": len(attempts),
@@ -83,7 +82,7 @@ def summarize_task(state, task, attempt, elapsed_ms):
             "elapsed_ms": elapsed_ms, "peak_rss_gib": max(rss) / 2**30 if rss else None}
 
 
-def run_task(studio, instance, worker, task, root):
+def run_task(studio, instance, worker, task, root, engine="python"):
     start = perf_counter()
     attempt = uuid4().hex
     trace = root / "traces.jsonl"
@@ -92,7 +91,13 @@ def run_task(studio, instance, worker, task, root):
     def on_step(record):
         append(trace, {**task, "task_id": identity(task), "attempt_id": attempt, **record})
 
-    run_plain(state, live_decider(studio.client, instance, worker), on_step=on_step)
+    decide = live_decider(studio.client, instance, worker)
+    if engine == "langgraph":
+        from .graph_agent import run_graph
+
+        state = run_graph(state, decide, root / "checkpoints.sqlite3", attempt, on_step)
+    else:
+        run_plain(state, decide, on_step=on_step)
     row = summarize_task(state, task, attempt, (perf_counter() - start) * 1000)
     append(root / "tasks.jsonl", row)
     return row
@@ -124,9 +129,14 @@ def evaluate(studio, args, path, models, plan):
     print(f"Agent run: {path.parent}", flush=True)
     with lock_run(path):
         manifest = json.loads(path.read_text(encoding="utf-8"))
-        done = load_tasks(path.with_name("tasks.jsonl"), plan, repair=True)
-        for _ in read_log(path.with_name("traces.jsonl"), repair=True):
-            pass
+        if manifest["complete"]:
+            agent_report(path.parent)
+            return 0
+        # Repair only unterminated appends, then validate previously committed tasks.
+        for name in ("tasks.jsonl", "traces.jsonl"):
+            for _ in read_log(path.with_name(name), repair=True):
+                pass
+        _, done, _ = load_evaluation(path.parent)
         if len(done) < plan["planned"]:
             start = perf_counter()
             model_root = args.models_dir.expanduser()
@@ -149,7 +159,8 @@ def evaluate(studio, args, path, models, plan):
                             record["runtime_settings"] = worker_settings(worker)
                             record["warmup"] = chat(studio.client, instance, WARMUP)
                             for task in batch:
-                                row = run_task(studio, instance, worker, task, path.parent)
+                                row = run_task(studio, instance, worker, task, path.parent,
+                                               engine=plan["engine"])
                                 done[identity(task)] = row
                                 print(f"[{len(done)}/{plan['planned']}] {identity(task)} | "
                                       f"{row['reason']} | {row['steps']} steps | "
@@ -186,6 +197,29 @@ def agent_demo(studio, args, path, models):
               "model": record, "task": task, "options": OPTIONS}, path)
 
 
+def contextual_calls(events):
+    """Count valid calls that can add evidence or resolve a pending clarification."""
+    unavailable = set()
+    known = set()
+    count = 0
+    for event in events:
+        if not event["tool_correct"]:
+            continue
+        action = event["action"]
+        args = action["arguments"]
+        if action["tool"] == "ask_user":
+            count += 1
+            continue
+        ids = set(args["job_ids"]) if "job_ids" in args else {args["job_id"]}
+        if not ids & unavailable and ids - known:
+            count += 1
+        outcome = event["observation"]
+        if outcome.get("error") == "JOB_NOT_FOUND":
+            unavailable.add(outcome["job_id"])
+        known = set(event["state_after"]["evidence"])
+    return count
+
+
 def load_evaluation(root):
     manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
     plan = manifest["plan"]
@@ -200,6 +234,7 @@ def load_evaluation(root):
         if (any(e["task_id"] != task["task_id"] for e in events)
                 or [e["step"] for e in events] != list(range(1, task["steps"] + 1))):
             raise ValueError(f"Incomplete terminal trace for {task['task_id']}")
+        task["contextual_tool_calls"] = contextual_calls(events)
     if manifest["complete"] and len(rows) != plan["planned"]:
         raise ValueError("Agent evaluation is missing terminal tasks")
     return manifest, rows, traces
@@ -220,11 +255,14 @@ def group_metrics(label, plan, rows):
     fault_tasks = [r for r in rows if r["scenario"] in fault_scenarios]
     calls = sum(r["tool_calls"] for r in rows)
     correct_calls = sum(r["correct_tool_calls"] for r in rows)
+    contextual = sum(r["contextual_tool_calls"] for r in rows)
     success = sum(r["success"] for r in rows)
     recovered = sum(r["success"] for r in faulted)
     stats = {"group": label, "planned": planned, "finished": len(rows), "success": success,
              "success_rate": success / planned if planned else None, "tool_calls": calls,
              "correct_tool_calls": correct_calls, "tool_accuracy": correct_calls / calls if calls else None,
+             "contextual_tool_calls": contextual,
+             "contextual_tool_accuracy": contextual / calls if calls else None,
              "faulted": len(faulted), "recovered": recovered,
              "recovery_rate": recovered / len(faulted) if faulted else None,
              "fault_not_triggered": len(fault_tasks) - len(faulted),
@@ -243,7 +281,7 @@ def group_metrics(label, plan, rows):
 def agent_pairs(plan, rows):
     pairs = []
     for left, right in (("A", "C"), ("B", "C"), ("A", "D")):
-        for case in (*SCENARIOS, "all"):
+        for case in (*plan["scenarios"], "all"):
             matches = [(r, rows.get(f"{right}/{r['scenario']}/{r['round']}"))
                        for r in rows.values() if r["model"] == left and
                        case in (r["scenario"], "all")]
@@ -266,12 +304,14 @@ def agent_report(root, out=None):
         return [group_metrics(label, [t for t in plan["schedule"] if t[field] == label],
                               [r for r in rows.values() if r[field] == label]) for label in labels]
 
+    total = group_metrics("All", plan["schedule"], list(rows.values()))
     models = grouped("model", plan["weights"])
     scenarios = grouped("scenario", plan["scenarios"])
     breakdown = [group_metrics(f"{label}/{case}", [t for t in plan["schedule"]
                                                    if t["model"] == label and t["scenario"] == case],
                                [r for r in rows.values() if r["model"] == label and r["scenario"] == case])
                  for label in plan["weights"] for case in plan["scenarios"]]
+    write_rows(out / "overall.csv", [total])
     write_rows(out / "models.csv", models)
     write_rows(out / "scenarios.csv", scenarios)
     write_rows(out / "model-scenarios.csv", breakdown)
@@ -279,10 +319,12 @@ def agent_report(root, out=None):
     write_rows(out / "outcomes.csv", [{k: v for k, v in r.items() if k != "final"} for r in rows.values()])
 
     def group_table(groups):
-        return table(["Group", "Success", "Tool accuracy", "Recovery", "Mean steps",
+        return table(["Group", "Success", "Valid calls", "Contextual tool accuracy", "Recovery", "Mean steps",
                       "Median task ms", "Median peak GiB"],
                      [(s["group"], f"{s['success']}/{s['planned']}",
-                       f"{s['correct_tool_calls']}/{s['tool_calls']}", f"{s['recovered']}/{s['faulted']}"
+                       f"{s['correct_tool_calls']}/{s['tool_calls']}" if s["tool_calls"] else "N/A",
+                       f"{s['contextual_tool_calls']}/{s['tool_calls']}" if s["tool_calls"] else "N/A",
+                       f"{s['recovered']}/{s['faulted']}"
                        if s["faulted"] else "N/A", number(s["mean_steps"]),
                        number(s["median_ms"]), number(s["median_rss_gib"])) for s in groups])
 
@@ -291,7 +333,12 @@ def agent_report(root, out=None):
              f"{len(rows)}/{plan['planned']} tasks have terminal outcomes. "
              f"{sum(r['model_requests'] for r in rows.values())} model requests included "
              f"{sum(r['transport_retries'] for r in rows.values())} transport retries.", "",
-             *group_table(models), "", *group_table(scenarios), "",
+             *group_table([*models, total]), "", *group_table(scenarios), "",
+             "Valid calls pass schema and ID checks. Contextual accuracy also excludes re-reading "
+             "a known missing job or only facts already in evidence. A valid first read that "
+             "triggers a fault and a retry after a timeout are eligible. Both denominators count "
+             "named tool proposals, including invalid arguments. Malformed JSON with no parsed "
+             "action counts toward the step limit and invalid actions.", "",
              "A tool call can be valid and still encounter a scripted fault. The recovery denominator "
              "includes tasks that encountered the designated fault. Task time includes model decisions "
              "and local tool execution. Peak RSS is the maximum observed across the task's model "
@@ -313,7 +360,8 @@ def agent_report(root, out=None):
         if task:
             lines += [f"### {task['task_id']} — {task['reason']}", ""]
             for step in traces[task["attempt_id"]]:
-                lines.append(f"- Step {step['step']} returned `{json.dumps(step['action'])}`. "
+                proposal = json.dumps(step["action"]) if step["action"] else step["validation"]
+                lines.append(f"- Step {step['step']} returned `{proposal}`. "
                              f"Observation `{json.dumps(step['observation'])}`.")
             lines.append("")
     failures = Counter((r["scenario"], r["reason"]) for r in rows.values() if not r["success"])

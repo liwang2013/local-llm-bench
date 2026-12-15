@@ -1,7 +1,9 @@
 """Command-line interface for local inference checks and benchmarks."""
 
 import argparse
+import json
 import os
+import sqlite3
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -60,6 +62,14 @@ def execute(studio, args, path):
     return 0 if ok else 1
 
 
+def require_graph():
+    try:
+        from . import graph_agent
+    except ImportError as error:
+        raise RuntimeError("Install graph dependencies with pip install '.[graph]'.") from error
+    return graph_agent
+
+
 def main():
     parser = argparse.ArgumentParser(prog="python -m bench", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -101,15 +111,34 @@ def main():
     agent_source.add_argument("--run-dir", type=Path)
     agent_report.add_argument("--runs-root", type=Path, default=Path("runs"))
     agent_report.add_argument("--out", type=Path)
+    agent_report.add_argument("--engine", choices=["python", "langgraph"], help="Filter --latest")
     agent_demo = agent_commands.add_parser("demo", parents=[local])
     agent_demo.add_argument("--case", choices=["compare-two-jobs", "missing-id", "correct-id", "timeout-once"],
                             required=True)
     agent_demo.add_argument("--model", choices=list("ABCD"), default="C")
     agent_eval = agent_commands.add_parser("eval", parents=[local])
     agent_eval.add_argument("--config", type=Path)
+    agent_eval.add_argument("--engine", choices=["python", "langgraph"], default="python")
     agent_mode = agent_eval.add_mutually_exclusive_group()
     agent_mode.add_argument("--dry-run", action="store_true")
     agent_mode.add_argument("--resume", action="store_true")
+    agent_compare = agent_commands.add_parser("compare", help="Compare matched Python and LangGraph runs")
+    agent_compare.add_argument("--python-run", type=Path, required=True)
+    agent_compare.add_argument("--graph-run", type=Path, required=True)
+    agent_compare.add_argument("--out", type=Path, required=True)
+    agent_compare.add_argument("--scripted-overhead", action="store_true")
+    graph = agent_commands.add_parser("graph", help="Start, inspect or resume a persisted LangGraph task")
+    graph_commands = graph.add_subparsers(dest="graph_command", required=True)
+    checkpoint = argparse.ArgumentParser(add_help=False)
+    checkpoint.add_argument("--checkpoint", type=Path, required=True)
+    checkpoint.add_argument("--thread-id", required=True)
+    graph_start = graph_commands.add_parser("start", parents=[local, checkpoint])
+    graph_start.add_argument("--case", choices=["compare-two-jobs", "missing-id", "correct-id", "timeout-once"],
+                             required=True)
+    graph_start.add_argument("--model", choices=list("ABCD"), default="C")
+    graph_commands.add_parser("inspect", parents=[checkpoint])
+    graph_resume = graph_commands.add_parser("resume", parents=[local, checkpoint])
+    graph_resume.add_argument("--reply", help="Confirmed fictional job ID when clarification is pending")
     args = parser.parse_args()
 
     if args.command == "report":
@@ -146,15 +175,30 @@ def main():
 
         try:
             if args.agent_command == "report":
-                agent_report(args.run_dir or latest_agent(args.runs_root), args.out)
+                agent_report(args.run_dir or latest_agent(args.runs_root, args.engine), args.out)
                 return 0
+            if args.agent_command == "compare":
+                if args.scripted_overhead:
+                    require_graph()
+                from .agent_compare import compare_evaluations
+
+                compare_evaluations(args.python_run, args.graph_run, args.out, args.scripted_overhead)
+                return 0
+            graph_requested = (args.agent_command == "graph"
+                               or (args.agent_command == "eval" and args.engine == "langgraph"))
+            if graph_requested and not getattr(args, "dry_run", False):
+                graph_module = require_graph()
+                if args.agent_command == "graph" and args.graph_command == "inspect":
+                    info = graph_module.inspect_checkpoint(args.checkpoint.expanduser(), args.thread_id)
+                    print(json.dumps(info, indent=2))
+                    return 0
             models = catalog()
             if args.agent_command == "eval":
-                plan = evaluation_plan(models, args.config)
+                plan = evaluation_plan(models, args.config, engine=args.engine)
                 print(f"Agent evaluation | {plan['engine']} | {plan['planned']} planned tasks", flush=True)
                 if args.dry_run:
                     return 0
-        except CHECK_ERRORS as error:
+        except (*CHECK_ERRORS, sqlite3.Error) as error:
             parser.error(str(error))
 
     if not 1 <= args.port <= 65535:
@@ -183,11 +227,16 @@ def main():
             try:
                 if args.agent_command == "eval":
                     return evaluate(studio, args, path, models, plan)
+                if args.agent_command == "graph":
+                    return graph_module.interactive_graph(studio, args, models)
                 return agent_demo(studio, args, path, models)
             except KeyboardInterrupt:
-                print("Agent interrupted. Repeat an evaluation with --resume.", file=sys.stderr)
+                if args.agent_command == "graph":
+                    print("Interrupted. Inspect the checkpoint before resuming.", file=sys.stderr)
+                else:
+                    print("Agent interrupted. Repeat an evaluation with --resume.", file=sys.stderr)
                 return 130
-            except CHECK_ERRORS as error:
+            except (*CHECK_ERRORS, sqlite3.Error) as error:
                 print(f"Agent stopped: {error}", file=sys.stderr)
                 return 1
         if args.command == "demo":

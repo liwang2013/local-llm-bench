@@ -2,7 +2,9 @@
 
 How much memory and response time can a local assistant save by moving from Q8_0 to Q4_K_M? Can it still recover when a tool fails or a user supplies the wrong job ID?
 
-Run a scored single-turn benchmark across four pinned Gemma 4 configurations. Validate your own JSONL dataset, preview the workload, or rebuild a completed report from its saved records without a model server.
+Benchmark four pinned Gemma 4 configurations on LM Studio, evaluate a bounded Python agent,
+and resume a LangGraph workflow across process restarts. The offline example reproduces a
+measured report from 12 reviewed responses.
 
 ## Quick start without models
 
@@ -17,6 +19,10 @@ python -m bench report --run-dir examples/sample-run --out reports/sample
 
 The [reviewed sample](examples/sample-run/README.md) contains recorded Quick responses and
 a reference CSV. Report generation runs locally with the API stopped and no model weights.
+
+On an Apple M5, 12B Q4 saved a median 4.97 GiB of worker RSS against Q8 across 60
+matched requests. They returned identical normalized answers. In the separate agent study,
+Q8 completed 12/12 tasks and Q4 completed 9/12. [Compare the two agent implementations](docs/engine-comparison.md).
 
 ![Full 12B quantization comparison](docs/quantization.svg)
 
@@ -77,7 +83,7 @@ If you interrupt the run with Ctrl+C, resume with the same arguments and output 
 python -m bench run --preset quick --resume
 ```
 
-The latest matching plan is selected by dataset hash, case order, model pins, grading version and inference settings. A changed plan starts a new run. Resuming a complete run rebuilds its summary without sending requests. A run lock admits a single journal writer. A request interrupted before it was saved may be sent again.
+The latest matching plan is selected by dataset hash, case order, model pins, grading version and inference settings. A changed plan starts a new run. Resuming a complete run reuses its saved summary. Use `report` to rebuild the analysis. A run lock admits a single journal writer. A request interrupted before it was saved may be sent again.
 
 Each run has a private directory under `runs/` by default.
 
@@ -129,7 +135,7 @@ In each model record, compare `measurement.first_text_ms` with `measurement.stat
 
 ## Verification
 
-The four smoke checks passed on an Apple M5 with 24 GB of unified memory, LM Studio 0.4.26+4 and the Metal llama.cpp runtime 2.86.1. All four used the same prompt and returned `OK`. Each instance was unloaded after the check. Latency comparisons require the repeated measurements planned below.
+The four smoke checks passed on an Apple M5 with 24 GB of unified memory, LM Studio 0.4.26+4 and the Metal llama.cpp runtime 2.86.1. All four used the same prompt and returned `OK`. Each instance was unloaded after the check. The repeated runs below measure latency on longer prompts.
 
 The first built-in Quick run completed all 12 unique requests after an intentional interruption at 2/12 and a resume. All four configurations passed E1 and R1. For T2, the three 12B variants proposed the right tool and job IDs but added an undeclared `comparison_criterion` argument. E4B Q6 passed the strict argument check. This is one tool prompt per configuration. The result cannot establish a model ranking or a quantization effect.
 
@@ -152,7 +158,7 @@ Its comparison with A includes changes in both model and quantization.
 
 ## Benchmark design
 
-The study will use LM Studio with the llama.cpp engine on one machine. Three [Gemma 4 12B IT](https://huggingface.co/unsloth/gemma-4-12b-it-GGUF/tree/main) files (Q4_K_M, Q6_K, Q8_0) will isolate the effect of quantization. A fourth configuration, [Gemma 4 E4B IT](https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF/tree/main) Q6_K, will test a different question. At roughly 7 GB per file, how does E4B Q6 compare with 12B Q4 in memory use, responsiveness, and accuracy?
+The study uses LM Studio with the llama.cpp engine on one machine. Three [Gemma 4 12B IT](https://huggingface.co/unsloth/gemma-4-12b-it-GGUF/tree/main) files (Q4_K_M, Q6_K, Q8_0) share the same model revision. A fourth configuration, [Gemma 4 E4B IT](https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF/tree/main) Q6_K, tests a different question. At roughly 7 GB per file, how does E4B Q6 compare with 12B Q4 in memory use, responsiveness, and accuracy?
 
 | Preset | Built-in questions | Repeats per configuration | Requests across four configurations |
 | --- | ---: | ---: | ---: |
@@ -221,14 +227,51 @@ recommendation is graded against the scenario and evidence actually retrieved.
 python -m bench agent demo --case correct-id --model C
 python -m bench agent eval --config configs/agent.yaml --dry-run
 python -m bench agent eval --config configs/agent.yaml --resume
-python -m bench agent report --latest
+python -m bench agent report --latest --engine python
 ```
 
 Four configurations run four scenarios across three repetitions, for 48 tasks. The scenarios
 cover a normal comparison, missing ID, incorrect ID, and a one-time tool timeout.
-Every task starts with a fresh state and has six decisions. Simulated user clarification
+Each task starts with a fresh state and allows up to six decisions. Simulated user clarification
 is part of the trace. On interruption, resume skips complete tasks and restarts the current
 one while retaining its earlier trace. Single-turn summaries and agent reports use separate
 run prefixes and record types.
 
 See the [v0.2.0 release notes](docs/v0.2.0.md) for the agent evaluation release.
+
+## LangGraph checkpoints and comparison
+
+Install the optional graph runtime in the same virtual environment.
+
+```sh
+python -m pip install '.[graph]'
+```
+
+The graph reuses the Python agent's schema, tools, prompt, scenarios and scorer.
+It persists decisions and retrieved evidence in a local SQLite database. The clarification
+node stops before applying the user's reply, allowing the original process to exit.
+
+```sh
+python -m bench agent graph start --case correct-id --model C \
+  --checkpoint runs/correction.sqlite3 --thread-id demo
+python -m bench agent graph inspect --checkpoint runs/correction.sqlite3 --thread-id demo
+python -m bench agent graph resume --reply J206 \
+  --checkpoint runs/correction.sqlite3 --thread-id demo
+```
+
+A separate Python process can continue the pending thread. After an interruption between
+other nodes, inspect the thread and resume without a reply if no clarification is pending.
+Read-only tool calls in completed nodes are preserved. For a tool with external side
+effects, a crash between the side effect and its checkpoint calls for idempotency at the
+tool boundary.
+
+```sh
+python -m bench agent eval --config configs/agent.yaml --engine langgraph --resume
+python -m bench agent report --latest --engine langgraph
+python -m bench agent compare --python-run "$PYTHON_RUN" --graph-run "$GRAPH_RUN" \
+  --out reports/agent-comparison --scripted-overhead
+```
+
+Set `PYTHON_RUN` and `GRAPH_RUN` to the directories printed by the two evaluation commands. The comparison requires
+matched model pins, scenarios and scoring. The optional timing run replays recorded decisions
+locally without an API. See the [engine comparison](docs/engine-comparison.md).
