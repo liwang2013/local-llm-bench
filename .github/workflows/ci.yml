@@ -1,6 +1,16 @@
 name: CI
 
-on: [push, pull_request]
+run-name: CI · ${{ inputs.release_tag || github.ref_name }}
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing release tag to test with this workflow
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -9,11 +19,16 @@ jobs:
   offline:
     strategy:
       matrix:
-        os: [ubuntu-latest, macos-15]
+        os: [ubuntu-latest, macos-15-intel]
         python: ['3.11', '3.12']
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.release_tag && format('refs/tags/{0}', inputs.release_tag) || github.sha }}
+          persist-credentials: false
+      - name: Record tested commit
+        run: git rev-parse HEAD
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python }}
